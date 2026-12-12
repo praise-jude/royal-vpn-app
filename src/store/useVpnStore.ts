@@ -24,6 +24,7 @@ type VpnState = Prefs & {
   init: () => Promise<void>;
   loadServers: () => Promise<void>;
   selectServer: (id: string) => Promise<void>;
+  connectBest: () => Promise<void>;
   toggleFavorite: (id: string) => void;
   toggleConnect: () => Promise<void>;
   connect: () => Promise<void>;
@@ -37,7 +38,11 @@ type VpnState = Prefs & {
   reset: () => Promise<void>;
 };
 
-function bestServer(servers: Server[]): Server | undefined {
+const isFree = () => (useAuthStore.getState().user?.planId ?? 'free') === 'free';
+
+// Least-loaded server that is up and that this user's plan can actually connect to.
+export function bestServer(all: Server[]): Server | undefined {
+  const servers = isFree() ? all.filter((s) => !s.vip) : all;
   const up = servers.filter((s) => s.status === 'AVAILABLE');
   return [...up].sort((a, b) => (a.loadPct ?? 100) - (b.loadPct ?? 100))[0] ?? servers.find((s) => s.live);
 }
@@ -113,6 +118,15 @@ export const useVpnStore = create<VpnState>((set, get) => {
       update({ serverId: id, error: null, needsUpgrade: false });
       // Already connected somewhere else: move the tunnel to the new server.
       if (get().status === 'connected' && get().connectedServerId !== id) await get().connect();
+    },
+
+    connectBest: async () => {
+      if (get().status === 'connecting') return;
+      await get().loadServers(); // fresh load figures
+      const best = bestServer(get().servers);
+      if (!best) return set({ error: get().serversError || 'No server is available right now. Please try again shortly.' });
+      update({ serverId: best.id, error: null, needsUpgrade: false });
+      if (get().status !== 'connected' || get().connectedServerId !== best.id) await get().connect();
     },
 
     toggleFavorite: (id) => update({ favorites: { ...get().favorites, [id]: !get().favorites[id] } }),

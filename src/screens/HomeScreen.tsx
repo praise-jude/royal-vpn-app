@@ -22,6 +22,8 @@ export default function HomeScreen() {
   const clearError = useVpnStore((s) => s.clearError);
   const setKillSwitch = useVpnStore((s) => s.setKillSwitch);
   const setBlockAds = useVpnStore((s) => s.setBlockAds);
+  const connectBest = useVpnStore((s) => s.connectBest);
+  const hasChoice = useVpnStore((s) => s.servers.filter((x) => x.status === 'AVAILABLE').length > 1);
   const server = useSelectedServer();
   const user = useAuthStore((s) => s.user);
   const free = !user || user.planId === 'free';
@@ -131,6 +133,13 @@ export default function HomeScreen() {
         <FontAwesome6 name="chevron-right" size={13} color={colors.textFaint} />
       </Pressable>
 
+      {vpn.available && hasChoice && (
+        <Pressable style={styles.bestBtn} onPress={connectBest} disabled={connecting} accessibilityRole="button">
+          <FontAwesome6 name="bolt" size={12} color={colors.orange} />
+          <Text style={styles.quickLabel}>Connect to best server</Text>
+        </Pressable>
+      )}
+
       {connected && (
         <View style={styles.statsGrid}>
           <StatTile label="DURATION" value={fmtDuration(seconds)} />
@@ -189,6 +198,7 @@ const styles = StyleSheet.create({
   errorText: { fontFamily: font.regular, fontSize: 13, color: colors.textPrimary },
   errorLink: { fontFamily: font.semiBold, fontSize: 13, color: colors.orange, marginTop: 6 },
   serverRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.surface, borderRadius: radii.xl, padding: 16, marginBottom: 14 },
+  bestBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.surface, borderRadius: radii.md, paddingVertical: 12, marginBottom: 14 },
   flag: { fontSize: 22 },
   serverCity: { fontFamily: font.semiBold, fontSize: 15, color: colors.textPrimary },
   serverHint: { fontFamily: font.regular, fontSize: 12, color: colors.textMuted, marginTop: 2 },

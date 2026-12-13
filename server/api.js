@@ -148,6 +148,15 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
   // Webhook signature covers JSON.stringify(body.data), so parse JSON for it too.
   api.use(express.json({ limit: '64kb' }));
 
+  // Lets web front ends on other addresses call the API. Safe with "*": sign-in is a bearer token the caller
+  // has to hold, never a cookie the browser would attach by itself.
+  api.use((req, res, next) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method !== 'OPTIONS') return next();
+    res.set({ 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE' });
+    res.sendStatus(204);
+  });
+
   function effectivePlan(user) {
     if (grandfathered.has(user.email.toLowerCase())) return PLANS.vip;
     const expired = user.plan_expires_at && new Date(user.plan_expires_at) < new Date();

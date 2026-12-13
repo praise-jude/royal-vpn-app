@@ -1,4 +1,5 @@
-// Royal-VPN on Royalman Cloud: serves the web app (dist/) and the API (/api) from one process.
+// Royal-VPN on Royalman Cloud (vpn.royalmancloud.com): the API (/api), plus the admin control centre at /control.
+// The website people visit is royal-vpn.royalmancloud.com (web-vpn repo); every other page address redirects there.
 // The platform sets PORT, HOST and DATABASE_URL, and checks GET /health.
 const path = require('path');
 const express = require('express');
@@ -10,6 +11,7 @@ const { loadSettings, KEYS } = require('./server/settings');
 const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST || '127.0.0.1';
 const root = path.join(__dirname, 'dist');
+const website = (process.env.WEB_URL || 'https://royal-vpn.royalmancloud.com').replace(/\/$/, '');
 
 const app = express();
 app.disable('x-powered-by');
@@ -64,8 +66,12 @@ app.use(['/_expo', '/assets'], (req, res, next) => {
 });
 app.use(express.static(root, { index: false, maxAge: '1h' }));
 
-// Single-page app: every other GET gets index.html.
-app.get('*', (_req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(root, 'index.html')));
+// The admin control centre is only in this app, so it stays here.
+app.get('/control', (_req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(root, 'index.html')));
+
+// Visitors go to the one website. Path and query are kept: invite links (?ref=) and payment returns
+// (/payment-complete?reference=) work there.
+app.get('*', (req, res) => res.redirect(302, website + req.originalUrl));
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, _req, res, _next) => res.status(err.status || 500).type('text').send(err.status === 404 ? 'Not found' : 'Error'));

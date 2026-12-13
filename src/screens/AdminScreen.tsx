@@ -5,6 +5,7 @@ import { FontAwesome6 } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { colors, font, radii } from '../theme';
 import { api } from '../lib/api';
+import { useAuthStore } from '../store/useAuthStore';
 
 type Stats = { users: number; newThisWeek: number; paying: number; onTrial: number; revenue30dNaira: number; vouchersUsed30d: number; referralsPaid: number };
 type Batch = { batch: string; planName: string; days: number; agent: string | null; createdAt: string; total: number; used: number };
@@ -20,6 +21,7 @@ const naira = (n: number) => `₦${n.toLocaleString('en-NG')}`;
 
 export default function AdminScreen() {
   const navigation = useNavigation<any>();
+  const signOut = useAuthStore((s) => s.signOut);
   const [stats, setStats] = useState<Stats | null>(null);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [planId, setPlanId] = useState('pro');
@@ -37,7 +39,7 @@ export default function AdminScreen() {
   useEffect(load, [load]);
 
   const shareCodes = (title: string, codes: string[]) =>
-    Share.share({ message: `${title}\n\n${codes.join('\n')}\n\nTo use: open Royal-VPN → Settings → Use a voucher code. Download: https://vpn.royalmancloud.com` }).catch(() => {});
+    Share.share({ message: `${title}\n\n${codes.join('\n')}\n\nTo use: open Royal-VPN → Settings → Use a voucher code. Download: https://royal-vpn.royalmancloud.com` }).catch(() => {});
 
   async function create() {
     setBusy(true);
@@ -64,9 +66,16 @@ export default function AdminScreen() {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
-      <Pressable onPress={() => navigation.goBack()} style={styles.back} hitSlop={10} accessibilityLabel="Back">
-        <FontAwesome6 name="chevron-left" size={15} color={colors.textPrimary} />
-      </Pressable>
+      {/* On /control this is the only screen, so there is nothing to go back to: offer sign-out instead. */}
+      {navigation.canGoBack() ? (
+        <Pressable onPress={() => navigation.goBack()} style={styles.back} hitSlop={10} accessibilityLabel="Back">
+          <FontAwesome6 name="chevron-left" size={15} color={colors.textPrimary} />
+        </Pressable>
+      ) : (
+        <Pressable onPress={() => void signOut()} style={styles.signOut} hitSlop={10}>
+          <Text style={styles.signOutText}>Sign out</Text>
+        </Pressable>
+      )}
       <Text style={styles.title}>Sales</Text>
 
       {stats ? (
@@ -130,6 +139,8 @@ export default function AdminScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 20, backgroundColor: colors.bg },
   back: { width: 36, height: 36, borderRadius: 9999, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
+  signOut: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9999, backgroundColor: colors.surface },
+  signOutText: { fontFamily: font.semiBold, fontSize: 13, color: colors.textPrimary },
   title: { fontFamily: font.extraBold, fontSize: 25, color: colors.textPrimary, marginBottom: 12 },
   h2: { fontFamily: font.bold, fontSize: 16, color: colors.textPrimary, marginTop: 18, marginBottom: 10 },
   h3: { fontFamily: font.semiBold, fontSize: 14, color: colors.textPrimary },

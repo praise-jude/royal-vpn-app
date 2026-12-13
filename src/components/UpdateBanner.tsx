@@ -5,7 +5,7 @@ import { Platform, Pressable, Text, StyleSheet, Linking } from 'react-native';
 import { FontAwesome6 } from '@expo/vector-icons';
 import { colors, font, radii } from '../theme';
 
-export const BUILD = 13;
+export const BUILD = 14;
 const LATEST_URL = 'https://royalmancloud.com/api/apps/royal-vpn/latest';
 
 type Latest = { version: string; versionCode: number; url: string; notes?: string };

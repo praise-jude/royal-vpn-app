@@ -63,6 +63,7 @@ export default function SettingsScreen() {
         {Platform.OS === 'android' && <SettingsRow icon="phone-slash" label="Call blocker" detail="Stop unwanted calls" onPress={() => navigation.navigate('CallBlocker')} />}
         <SettingsRow icon="gift" label="Invite friends" detail="Free days for you both" onPress={() => navigation.navigate('Invite')} />
         <SettingsRow icon="phone" label="US & Canada number" detail="Texts + calls · from ₦5,000" onPress={() => navigation.navigate('Numbers')} />
+        <SettingsRow icon="voicemail" label="Voicemail" detail="Hear your messages" onPress={() => Linking.openURL('https://royalmancloud.com/account/numbers')} />
         {!user.lifetime && <SettingsRow icon="ticket" label="Use a voucher code" onPress={() => navigation.navigate('Plans')} />}
         {user.isAdmin && <SettingsRow icon="chart-line" label="Sales & agent vouchers" detail="Admin" onPress={() => navigation.navigate('Admin')} />}
         {user.isAdmin && <SettingsRow icon="server" label="Server control centre" detail="Admin" onPress={() => navigation.navigate('ServerControl')} />}
@@ -79,7 +80,7 @@ export default function SettingsScreen() {
         <Text style={styles.logoutText}>Log Out</Text>
       </Pressable>
 
-      <Text style={styles.version}>Royal-VPN v1.3.0</Text>
+      <Text style={styles.version}>Royal-VPN v1.4.0</Text>
     </ScrollView>
   );
 }

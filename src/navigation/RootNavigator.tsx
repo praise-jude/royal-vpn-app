@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Text, ActivityIndicator, Platform, StyleSheet } from 'react-native';
 import { NavigationContainer, DarkTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -20,6 +20,11 @@ import { colors, font, radii } from '../theme';
 import { useAuthStore } from '../store/useAuthStore';
 import { useVpnStore } from '../store/useVpnStore';
 import { readReturnedPayment, verifyPayment } from '../lib/payments';
+
+// vpn.royalmancloud.com/control is for admins only: it shows the Sales screen and nothing else.
+// Everyone else belongs on the website.
+const CONTROL = Platform.OS === 'web' && typeof window !== 'undefined' && window.location.pathname === '/control';
+const WEBSITE = 'https://royal-vpn.royalmancloud.com';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -49,6 +54,7 @@ export default function RootNavigator() {
   const status = useAuthStore((s) => s.status);
   const restore = useAuthStore((s) => s.restore);
   const setUser = useAuthStore((s) => s.setUser);
+  const isAdmin = useAuthStore((s) => !!s.user?.isAdmin);
   const loadServers = useVpnStore((s) => s.loadServers);
   const initVpn = useVpnStore((s) => s.init);
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
@@ -56,7 +62,7 @@ export default function RootNavigator() {
   useEffect(() => { void restore(); }, [restore]);
 
   useEffect(() => {
-    if (status !== 'signedIn') return;
+    if (status !== 'signedIn' || CONTROL) return;
     void initVpn().then(() => loadServers());
     // Back from Korapay on the web: confirm the payment with the server.
     const reference = readReturnedPayment();
@@ -78,7 +84,10 @@ export default function RootNavigator() {
     return () => clearTimeout(id);
   }, [banner]);
 
-  if (status === 'loading') {
+  const notAdmin = CONTROL && status === 'signedIn' && !isAdmin;
+  useEffect(() => { if (notAdmin) window.location.replace(WEBSITE); }, [notAdmin]);
+
+  if (status === 'loading' || notAdmin) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
         <ActivityIndicator color={colors.orange} />
@@ -90,7 +99,9 @@ export default function RootNavigator() {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <NavigationContainer theme={navTheme}>
         <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
-          {status === 'signedIn' ? (
+          {status === 'signedIn' && CONTROL ? (
+            <Stack.Screen name="Admin" component={AdminScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 24, width: '100%', maxWidth: 760, alignSelf: 'center' } }} />
+          ) : status === 'signedIn' ? (
             <>
               <Stack.Screen name="Tabs" component={Tabs} />
               <Stack.Screen name="Plans" component={PlansScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />

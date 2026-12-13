@@ -52,6 +52,8 @@ async function refreshApi() {
 }
 refreshApi();
 setInterval(refreshApi, 60000).unref();
+// Exit-server health checks and daily-allowance metering (server/fleet.js).
+setInterval(() => { api?.sample().catch((e) => console.error(`health check: ${e.message}`)); }, 60000).unref();
 
 app.use('/api', (req, res, next) => (api ? api(req, res, next) : res.status(503).json({ error: 'The service is starting up. Try again shortly.' })));
 

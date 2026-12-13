@@ -30,15 +30,22 @@ export default function HomeScreen() {
   const connected = status === 'connected';
   const connecting = status === 'connecting';
 
-  // Tick every second while connected: moves the timer and refreshes the data counters.
-  const [traffic, setTraffic] = useState({ rxBytes: 0, txBytes: 0 });
+  const traffic = useVpnStore((s) => s.traffic);
+  const speed = useVpnStore((s) => s.speed);
+  const allowance = useVpnStore((s) => s.allowanceBytes);
+  const notice = useVpnStore((s) => s.notice);
+  const connectedServerId = useVpnStore((s) => s.connectedServerId);
+  const recordLatency = useVpnStore((s) => s.recordLatency);
+  const expiresInDays = !free && !user?.trial && !user?.lifetime && user?.planExpiresAt
+    ? Math.ceil((new Date(user.planExpiresAt).getTime() - Date.now()) / 86400000) : null;
+  const expiring = expiresInDays !== null && expiresInDays <= 3;
+  const maintenance = server?.maintenance;
+
+  // Tick every second while connected to move the timer.
   const [, setNow] = useState(0);
   useEffect(() => {
     if (!connected) return;
-    const id = setInterval(() => {
-      setNow((n) => n + 1);
-      vpn.stats().then(setTraffic).catch(() => {});
-    }, 1000);
+    const id = setInterval(() => setNow((n) => n + 1), 1000);
     return () => clearInterval(id);
   }, [connected]);
   const seconds = connectedAt ? Math.floor((Date.now() - connectedAt) / 1000) : 0;
@@ -52,7 +59,11 @@ export default function HomeScreen() {
       const started = Date.now();
       try {
         await fetch(`https://1.1.1.1/cdn-cgi/trace?t=${started}`, { cache: 'no-store' });
-        if (alive) setLatency(Date.now() - started);
+        const ms = Date.now() - started;
+        if (alive) {
+          setLatency(ms);
+          if (connectedServerId) recordLatency(connectedServerId, ms);
+        }
       } catch {
         if (alive) setLatency(null);
       }
@@ -60,7 +71,7 @@ export default function HomeScreen() {
     void measure();
     const id = setInterval(measure, 10000);
     return () => { alive = false; clearInterval(id); };
-  }, [connected]);
+  }, [connected, connectedServerId, recordLatency]);
 
   const btnBg = connecting ? '#4B5563' : connected ? colors.blue : colors.orange;
   const label = connecting ? 'Connecting…' : connected ? 'PROTECTED' : 'CONNECT';
@@ -75,6 +86,28 @@ export default function HomeScreen() {
       </View>
 
       <UpdateBanner />
+
+      {!!notice && (
+        <View style={styles.promo}>
+          <FontAwesome6 name="circle-info" size={13} color={colors.orange} />
+          <Text style={styles.promoText}>{notice}</Text>
+        </View>
+      )}
+      {!!maintenance && (
+        <View style={styles.promo}>
+          <FontAwesome6 name="screwdriver-wrench" size={13} color={colors.orange} />
+          <Text style={styles.promoText}>
+            {server!.city} maintenance from {new Date(maintenance.from).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{maintenance.note ? `: ${maintenance.note}` : ''}
+          </Text>
+        </View>
+      )}
+      {expiring && (
+        <Pressable style={styles.promo} onPress={() => navigation.navigate('Plans')}>
+          <FontAwesome6 name="clock" size={13} color={colors.orange} />
+          <Text style={styles.promoText}>Your {user!.planName} plan ends {expiresInDays! <= 1 ? 'within a day' : `in ${expiresInDays} days`}. Tap to renew.</Text>
+          <FontAwesome6 name="chevron-right" size={11} color={colors.orange} />
+        </Pressable>
+      )}
 
       {(free || trialDaysLeft !== null) && (
         <Pressable style={styles.promo} onPress={() => navigation.navigate('Plans')}>
@@ -142,6 +175,13 @@ export default function HomeScreen() {
         <View style={styles.statsGrid}>
           <StatTile label="DOWNLOADED" value={fmtBytes(traffic.rxBytes)} />
           <StatTile label="UPLOADED" value={fmtBytes(traffic.txBytes)} />
+        </View>
+      )}
+      {connected && (
+        <View style={styles.statsGrid}>
+          <StatTile label="DOWN SPEED" value={speed ? `${fmtBytes(Math.round(speed.down))}/s` : '—'} />
+          <StatTile label="UP SPEED" value={speed ? `${fmtBytes(Math.round(speed.up))}/s` : '—'} />
+          {allowance != null && <StatTile label="DATA LEFT TODAY" value={fmtBytes(Math.max(0, allowance - traffic.rxBytes - traffic.txBytes))} />}
         </View>
       )}
 

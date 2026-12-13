@@ -45,7 +45,7 @@ async function setup({ withPayments = true, env: extraEnv = {} } = {}) {
     });
     return { status: r.status, body: await r.json() };
   };
-  return { call, charges, peers, db, close: () => server.close() };
+  return { call, base, charges, peers, db, close: () => server.close() };
 }
 
 test('signup, login, me; bad input and duplicates rejected', async () => {
@@ -164,6 +164,19 @@ test('leak test: reports the visitor IP and whether it is a Royal-VPN exit', asy
     const viaVpn = await t.call('GET', '/ip', undefined, null, { 'cf-connecting-ip': '198.51.100.20' });
     assert.equal(viaVpn.body.protected, true);
     assert.equal(viaVpn.body.server.city, 'New York');
+  } finally { t.close(); }
+});
+
+test('cross-origin: web front ends may call the API, without cookies', async () => {
+  const t = await setup();
+  try {
+    const pre = await fetch(`${t.base}/auth/me`, { method: 'OPTIONS', headers: { origin: 'https://web.example' } });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+    assert.match(pre.headers.get('access-control-allow-headers'), /authorization/);
+    const ip = await fetch(`${t.base}/ip`);
+    assert.equal(ip.headers.get('access-control-allow-origin'), '*');
+    assert.equal(ip.headers.get('access-control-allow-credentials'), null);
   } finally { t.close(); }
 });
 

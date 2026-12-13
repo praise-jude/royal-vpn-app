@@ -14,7 +14,7 @@ const DEFAULTS = {
 };
 
 // Settings read from the database. Anything else stays env-only.
-const KEYS = ['JWT_SECRET', 'REAL_SERVERS', 'GRANDFATHERED_EMAILS', 'KORAPAY_SECRET_KEY', 'PLAN_PRO_NGN', 'PLAN_FAMILY_NGN', 'PLAN_VIP_NGN', 'PLAN_DAYS', 'PUBLIC_URL', 'PLAN_WEEKLY_NGN', 'TRIAL_DAYS', 'REFERRAL_DAYS', 'ADMIN_EMAILS'];
+const KEYS = ['JWT_SECRET', 'REAL_SERVERS', 'GRANDFATHERED_EMAILS', 'KORAPAY_SECRET_KEY', 'PLAN_PRO_NGN', 'PLAN_FAMILY_NGN', 'PLAN_VIP_NGN', 'PLAN_DAYS', 'PUBLIC_URL', 'PLAN_WEEKLY_NGN', 'TRIAL_DAYS', 'REFERRAL_DAYS', 'ADMIN_EMAILS', 'API_PUBLIC_IP'];
 
 async function loadSettings(db, env = process.env) {
   await db.query(`CREATE TABLE IF NOT EXISTS app_settings (

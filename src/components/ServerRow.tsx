@@ -14,8 +14,11 @@ function dotColor(s: Server) {
 function detail(s: Server) {
   if (s.status === 'COMING SOON') return `${s.country} · Coming soon`;
   if (s.status === 'OFFLINE') return `${s.country} · Temporarily offline`;
+  if (s.status === 'MAINTENANCE') return `${s.country} · Under maintenance`;
+  if (s.status === 'FULL') return `${s.country} · Full right now`;
   const parts = [s.country];
   if (s.loadPct != null) parts.push(`Load ${Math.round(s.loadPct)}%`);
+  if (s.capacityPct != null) parts.push(`${100 - s.capacityPct}% capacity free`);
   return parts.join(' · ');
 }
 
@@ -29,7 +32,8 @@ export default function ServerRow({
   onSelect: () => void;
   onToggleFavorite: () => void;
 }) {
-  const disabled = !server.live;
+  // Offline, full and maintenance servers can't be picked until they recover.
+  const disabled = server.status !== 'AVAILABLE';
   return (
     <Pressable
       onPress={onSelect}
@@ -50,7 +54,7 @@ export default function ServerRow({
           <View style={[styles.loadDot, { backgroundColor: dotColor(server) }]} />
           <Text style={styles.city}>{server.city}</Text>
           {best && <View style={styles.badge}><Text style={styles.badgeText}>BEST</Text></View>}
-          {server.vip && <View style={[styles.badge, styles.vip]}><Text style={[styles.badgeText, { color: colors.orange }]}>VIP</Text></View>}
+          {server.vip && <View style={[styles.badge, styles.vip]}><Text style={[styles.badgeText, { color: colors.orange }]}>{server.tier === 'dedicated' ? 'DEDICATED' : 'VIP'}</Text></View>}
         </View>
         <Text style={styles.sub}>{detail(server)}</Text>
       </View>

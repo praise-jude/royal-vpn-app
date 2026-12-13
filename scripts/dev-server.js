@@ -41,6 +41,7 @@ const { createApi } = require('../server/api');
   const env = {
     JWT_SECRET: 'dev-only-secret-dev-only-secret-dev-only',
     PLAN_PRO_NGN: '6000', PLAN_FAMILY_NGN: '10000', PLAN_VIP_NGN: '20000',
+    ADMIN_EMAILS: 'admin@royal.test', // sign up with this address to see the admin screens
     REAL_SERVERS: JSON.stringify([
       node('pilot-nyc1', 'New York', 'United States', '🇺🇸'),
       node('london', 'London', 'United Kingdom', '🇬🇧'),
@@ -50,7 +51,9 @@ const { createApi } = require('../server/api');
 
   const root = path.join(__dirname, '..', 'dist');
   const app = express();
-  app.use('/api', createApi({ db, env, payments }));
+  const api = createApi({ db, env, payments });
+  app.use('/api', api);
+  setInterval(() => api.sample().catch((e) => console.error(e.message)), 10000).unref();
   app.use('/assets/node_modules', express.static(path.join(root, 'assets', 'vendor')));
   app.use(express.static(root, { index: false }));
   app.get('*', (_req, res) => res.sendFile(path.join(root, 'index.html')));

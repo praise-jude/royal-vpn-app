@@ -6,6 +6,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { korapay } = require('./korapay');
+const { createFleet, SCHEMA: FLEET_SCHEMA } = require('./fleet');
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
@@ -141,12 +142,23 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
     : env.KORAPAY_SECRET_KEY ? korapay({ secretKey: env.KORAPAY_SECRET_KEY, notificationUrl: `${PUBLIC_URL}/api/payments/korapay/webhook`, fetchImpl })
     : null;
 
-  const ready = db.exec ? db.exec(SCHEMA) : db.query(SCHEMA);
+  const ready = db.exec ? db.exec(SCHEMA + FLEET_SCHEMA) : db.query(SCHEMA + FLEET_SCHEMA);
+  const fleet = createFleet({ db, env, fetchImpl, envServers: SERVERS, ready });
+  fleet.setPlanResolver((user) => effectivePlan(user).id);
   const api = express.Router();
   api.use(async (_req, _res, next) => { try { await ready; next(); } catch (e) { next(e); } });
 
   // Webhook signature covers JSON.stringify(body.data), so parse JSON for it too.
   api.use(express.json({ limit: '64kb' }));
+
+  // Lets web front ends on other addresses call the API. Safe with "*": sign-in is a bearer token the caller
+  // has to hold, never a cookie the browser would attach by itself.
+  api.use((req, res, next) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method !== 'OPTIONS') return next();
+    res.set({ 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE' });
+    res.sendStatus(204);
+  });
 
   function effectivePlan(user) {
     if (grandfathered.has(user.email.toLowerCase())) return PLANS.vip;
@@ -269,38 +281,44 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
   });
 
   // ---------- servers ----------
-  async function nodeStatus(srv) {
+  // Signed-in callers also get the dedicated servers assigned to them; everyone else never sees those.
+  async function optionalUser(req) {
+    const header = req.headers.authorization || '';
+    if (!header.startsWith('Bearer ')) return null;
     try {
-      const r = await fetchImpl(`http://${srv.statusHost}:${srv.statusPort || 8081}/status`, {
-        headers: { 'x-royal-status-key': srv.statusKey }, signal: AbortSignal.timeout(4000),
-      });
-      if (!r.ok) return null;
-      return await r.json();
+      const { uid } = jwt.verify(header.slice(7), JWT_SECRET);
+      const { rows } = await db.query(`SELECT ${USER_COLS} FROM users WHERE id = $1`, [uid]);
+      return rows[0] || null;
     } catch {
       return null;
     }
   }
 
-  let serverCache = { at: 0, list: null };
-  api.get('/servers', async (_req, res) => {
-    if (!serverCache.list || Date.now() - serverCache.at > 15000) {
-      const live = await Promise.all(SERVERS.map(async (srv) => {
-        const s = await nodeStatus(srv);
-        return {
-          id: srv.id, city: srv.city, country: srv.country, flag: srv.flag, vip: Boolean(srv.vip), live: true,
-          status: s ? 'AVAILABLE' : 'OFFLINE',
-          // pingMs stays null: the API's round trip to a server says nothing about the customer's latency.
-          // The app measures real latency itself once connected. Kept for older app builds.
-          pingMs: null, loadPct: s ? s.memUsedPct ?? null : null, activeUsers: s ? s.wgActivePeers ?? null : null,
-        };
-      }));
-      const taken = new Set(SERVERS.map((s) => s.id));
+  api.get('/servers', async (req, res, next) => {
+    try {
+      const live = await fleet.publicServers();
+      const user = await optionalUser(req);
+      const mine = user ? await fleet.dedicatedIds(user.id, effectivePlan(user).id) : new Set();
+      const taken = new Set(live.map((s) => s.id)); // a server still being set up keeps its placeholder
       const planned = PLANNED_LOCATIONS.filter((l) => !taken.has(l.id)).map((l) => ({
         ...l, vip: false, live: false, status: 'COMING SOON', pingMs: null, loadPct: null, activeUsers: null,
       }));
-      serverCache = { at: Date.now(), list: [...live, ...planned] };
-    }
-    res.json({ servers: serverCache.list });
+      res.json({ servers: [...live.filter((s) => s.tier !== 'dedicated' || mine.has(s.id)), ...planned] });
+    } catch (e) { next(e); }
+  });
+
+  // Today's data use against any daily allowance. Empty when no allowance applies to this account.
+  api.get('/usage', requireAuth, async (req, res, next) => {
+    try {
+      const rules = await fleet.rules();
+      const planId = effectivePlan(req.user).id;
+      const tiers = [];
+      for (const tier of ['free', 'vip', 'dedicated']) {
+        const limitBytes = fleet.capBytes(rules, tier, planId);
+        if (limitBytes != null) tiers.push({ tier, limitBytes, usedBytes: await fleet.usedToday(req.user.id, tier) });
+      }
+      res.json({ tiers });
+    } catch (e) { next(e); }
   });
 
   // ---------- leak test ----------
@@ -310,7 +328,7 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
   async function exitIps() {
     if (Date.now() - exitCache.at < 600000) return exitCache.ips;
     const ips = new Map();
-    await Promise.all(SERVERS.map(async (srv) => {
+    await Promise.all((await fleet.registry()).map(async (srv) => {
       const list = Array.isArray(srv.exitIps) ? srv.exitIps : [];
       for (const ip of list) ips.set(ip, srv.id);
       if (!list.length && srv.wgHost) {
@@ -327,7 +345,7 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
     // Cloudflare puts the real visitor address here; behind it req.ip is Cloudflare's edge.
     const ip = String(req.headers['cf-connecting-ip'] || req.ip || '').replace(/^::ffff:/, '');
     const serverId = (await exitIps()).get(ip) || null;
-    const srv = SERVERS.find((s) => s.id === serverId);
+    const srv = serverId ? await fleet.find(serverId) : null;
     res.set('Cache-Control', 'no-store').json({
       ip, country: req.headers['cf-ipcountry'] || null, protected: Boolean(serverId),
       server: srv ? { id: srv.id, city: srv.city, country: srv.country } : null,
@@ -341,10 +359,10 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
     const name = String(req.body?.deviceName || 'My device').slice(0, 60);
     const platform = ['android', 'ios', 'web', 'windows', 'macos'].includes(req.body?.platform) ? req.body.platform : 'unknown';
     if (typeof publicKey !== 'string' || !WG_PUBLIC_KEY_RE.test(publicKey)) return res.status(400).json({ error: 'A valid WireGuard public key is required.' });
-    const srv = SERVERS.find((s) => s.id === serverId);
-    if (!srv) return res.status(404).json({ error: 'That server is not available.' });
     const plan = effectivePlan(req.user);
-    if (srv.vip && plan.id === 'free') return res.status(403).json({ error: 'This location needs a paid plan.', upgrade: true });
+    const admitted = await fleet.admit({ userId: req.user.id, planId: plan.id, serverId, publicKey });
+    if (!admitted.srv) return res.status(admitted.status).json(admitted.body);
+    const { srv, remainingBytes } = admitted;
 
     const existing = await db.query('SELECT id, user_id FROM devices WHERE wg_public_key = $1 AND revoked_at IS NULL', [publicKey]);
     if (existing.rows[0] && existing.rows[0].user_id !== req.user.id) return res.status(409).json({ error: 'This device key belongs to another account.' });
@@ -355,18 +373,8 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
       }
     }
 
-    let address;
-    try {
-      const r = await fetchImpl(`http://${srv.statusHost}:${srv.statusPort || 8081}/peer`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-royal-status-key': srv.statusKey },
-        body: JSON.stringify({ publicKey }), signal: AbortSignal.timeout(6000),
-      });
-      if (!r.ok) return res.status(502).json({ error: 'Could not register this device with that server.' });
-      ({ address } = await r.json());
-    } catch {
-      return res.status(502).json({ error: 'Could not reach that server.' });
-    }
+    const { address, error } = await fleet.registerPeer(srv, publicKey);
+    if (error) return res.status(502).json({ error });
 
     const clientAddress = `${address}/32`;
     if (existing.rows[0]) {
@@ -382,6 +390,8 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
       clientAddress,
       dns: srv.dns || '1.1.1.1',
       blockingDns: srv.blockingDns || null,
+      tier: srv.tier,
+      remainingBytes,
     });
   });
 
@@ -401,27 +411,14 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
   });
 
   // Revoke: the device stops counting against the plan at once, and each exit server is asked to drop the peer.
-  // Removes a device's WireGuard key from every exit server; returns how many servers confirmed.
-  async function removePeer(publicKey) {
-    const results = await Promise.all(SERVERS.map(async (srv) => {
-      try {
-        const r = await fetchImpl(`http://${srv.statusHost}:${srv.statusPort || 8081}/peer`, {
-          method: 'DELETE', headers: { 'content-type': 'application/json', 'x-royal-status-key': srv.statusKey },
-          body: JSON.stringify({ publicKey }), signal: AbortSignal.timeout(6000),
-        });
-        return r.ok;
-      } catch { return false; }
-    }));
-    return results.filter(Boolean).length;
-  }
-
   api.delete('/devices/:id', requireAuth, async (req, res) => {
     const { rows } = await db.query(
       'UPDATE devices SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING wg_public_key',
       [Number(req.params.id) || 0, req.user.id]
     );
     if (!rows[0]) return res.status(404).json({ error: 'Device not found.' });
-    res.json({ ok: true, removedFromServers: await removePeer(rows[0].wg_public_key), servers: SERVERS.length });
+    const { removed, total } = await fleet.removePeer(rows[0].wg_public_key);
+    res.json({ ok: true, removedFromServers: removed, servers: total });
   });
 
   // Account deletion (Google Play requires it in the app): password-confirmed; every device is cut off the
@@ -430,7 +427,7 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
     const { rows } = await db.query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
     if (!rows[0] || !(await bcrypt.compare(String(req.body?.password || ''), rows[0].password_hash))) return res.status(401).json({ error: 'Your password is incorrect.' });
     const { rows: devs } = await db.query('SELECT wg_public_key FROM devices WHERE user_id = $1 AND revoked_at IS NULL', [req.user.id]);
-    for (const d of devs) await removePeer(d.wg_public_key);
+    for (const d of devs) await fleet.removePeer(d.wg_public_key);
     await db.query('DELETE FROM users WHERE id = $1', [req.user.id]);
     res.json({ ok: true });
   });
@@ -547,6 +544,8 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
     res.json({ users: s.users, newThisWeek: s.new_week, paying: s.paying, onTrial: s.on_trial, revenue30dNaira: Number(s.revenue_kobo) / 100, vouchersUsed30d: s.vouchers_used, referralsPaid: s.referrals_paid });
   });
 
+  api.use('/admin', requireAuth, requireAdmin, fleet.adminRouter());
+
   // Marks a payment paid only after Korapay itself confirms the exact amount and currency.
   async function confirm(reference) {
     const { rows } = await db.query('SELECT * FROM payments WHERE reference = $1', [reference]);
@@ -612,6 +611,9 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
     console.error('API error:', err.message);
     res.status(500).json({ error: 'Something went wrong. Please try again.' });
   });
+
+  // Health checks and allowance metering; server.js calls this every minute.
+  api.sample = () => fleet.sample();
 
   return api;
 }

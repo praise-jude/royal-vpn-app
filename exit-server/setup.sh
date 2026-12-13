@@ -2,6 +2,7 @@
 # Turns a fresh Ubuntu server (e.g. Oracle Cloud Always Free) into a Royal-VPN exit server.
 # Run as root:  API_IP=<Royalman Cloud server IP> CITY=Lagos COUNTRY=Nigeria FLAG=🇳🇬 ID=lag1 bash setup.sh
 # Safe to run again: keeps existing keys, peers and status key.
+# The admin panel's "Add server" gives the full command, including STATUS_KEY (which then replaces the old one).
 set -euo pipefail
 
 : "${API_IP:?set API_IP to the public IP of the Royal-VPN API server (only it may reach the agent)}"
@@ -60,6 +61,10 @@ systemctl enable --now wg-quick@wg0 >/dev/null 2>&1 || systemctl restart wg-quic
 
 echo "== agent"
 install -m 755 "$DIR/agent.py" /usr/local/bin/royal-vpn-agent
+if [ -n "${STATUS_KEY:-}" ]; then
+  [[ "$STATUS_KEY" =~ ^[A-Za-z0-9_-]{24,128}$ ]] || { echo "STATUS_KEY is not valid"; exit 1; }
+  (umask 077 && echo "STATUS_KEY=${STATUS_KEY}" > /etc/royal-vpn-agent/env)
+fi
 [ -f /etc/royal-vpn-agent/env ] || (umask 077 && echo "STATUS_KEY=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40)" > /etc/royal-vpn-agent/env)
 cat > /etc/systemd/system/royal-vpn-agent.service <<UNIT
 [Unit]

@@ -59,10 +59,12 @@ export default function SettingsScreen() {
       </LinearGradient>
 
       <View style={styles.list}>
+        <SettingsRow icon="chart-column" label="Usage & history" onPress={() => navigation.navigate('Activity')} />
         <SettingsRow icon="gift" label="Invite friends" detail="Free days for you both" onPress={() => navigation.navigate('Invite')} />
         <SettingsRow icon="phone" label="US & Canada number" detail="Texts + calls · from ₦5,000" onPress={() => navigation.navigate('Numbers')} />
         {!user.lifetime && <SettingsRow icon="ticket" label="Use a voucher code" onPress={() => navigation.navigate('Plans')} />}
         {user.isAdmin && <SettingsRow icon="chart-line" label="Sales & agent vouchers" detail="Admin" onPress={() => navigation.navigate('Admin')} />}
+        {user.isAdmin && <SettingsRow icon="server" label="Server control centre" detail="Admin" onPress={() => navigation.navigate('ServerControl')} />}
         <SettingsRow icon="key" label="Change password" onPress={() => setChanging((v) => !v)} />
         <SettingsRow icon="headset" label="Royal Support" detail={SUPPORT_EMAIL} onPress={() => Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=Royal-VPN%20support`)} />
         <SettingsRow icon="shield-halved" label="Privacy policy" detail="No activity logs" onPress={() => Linking.openURL(PRIVACY_URL)} />

@@ -20,6 +20,9 @@ import { colors, font, radii } from '../theme';
 import { useAuthStore } from '../store/useAuthStore';
 import { useVpnStore } from '../store/useVpnStore';
 import { readReturnedPayment, verifyPayment } from '../lib/payments';
+import { startSessionMonitor } from '../store/sessionMonitor';
+import ActivityScreen from '../screens/ActivityScreen';
+import ServerControlScreen from '../screens/ServerControlScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -57,7 +60,8 @@ export default function RootNavigator() {
 
   useEffect(() => {
     if (status !== 'signedIn') return;
-    void initVpn().then(() => loadServers());
+    const monitor = startSessionMonitor();
+    void monitor.loaded.then(initVpn).then(loadServers);
     // Back from Korapay on the web: confirm the payment with the server.
     const reference = readReturnedPayment();
     if (reference) {
@@ -69,7 +73,7 @@ export default function RootNavigator() {
         .catch((e) => setBanner({ ok: false, text: e?.message || 'Could not confirm the payment.' }));
     }
     const id = setInterval(() => { void loadServers(); }, 60000);
-    return () => clearInterval(id);
+    return () => { clearInterval(id); monitor.stop(); };
   }, [status, loadServers, initVpn, setUser]);
 
   useEffect(() => {
@@ -97,6 +101,8 @@ export default function RootNavigator() {
               <Stack.Screen name="SplitTunnel" component={SplitTunnelScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
               <Stack.Screen name="Invite" component={InviteScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
               <Stack.Screen name="Admin" component={AdminScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
+              <Stack.Screen name="Activity" component={ActivityScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
+              <Stack.Screen name="ServerControl" component={ServerControlScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
               <Stack.Screen name="Numbers" component={NumbersScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
             </>
           ) : (

@@ -47,10 +47,14 @@ export type Server = {
   flag: string;
   vip: boolean;
   live: boolean;
-  status: 'AVAILABLE' | 'OFFLINE' | 'COMING SOON';
+  status: 'AVAILABLE' | 'OFFLINE' | 'MAINTENANCE' | 'FULL' | 'COMING SOON';
   pingMs: number | null;
   loadPct: number | null;
   activeUsers: number | null;
+  // Absent on placeholders for locations that don't exist yet.
+  tier?: 'free' | 'vip' | 'dedicated';
+  capacityPct?: number | null;
+  maintenance?: { from: string; until: string | null; note: string | null } | null;
 };
 
 export type Plan = { id: User['planId']; name: string; amountNaira: number; devices: number; days: number };

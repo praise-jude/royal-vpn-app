@@ -2,7 +2,8 @@
 """Royal-VPN exit server agent.
 
 Runs on each exit server next to WireGuard (interface wg0). The Royal-VPN API calls it to:
-  GET    /status  -> {"memUsedPct", "wgActivePeers", "peers"}
+  GET    /status  -> {"memUsedPct", "cpuPct", "wgActivePeers", "peers", "rxBytes", "txBytes", "publicKey"}
+  GET    /usage   -> {"peers": {publicKey: bytes}}      traffic per device since WireGuard started
   POST   /peer    {"publicKey"} -> {"address"}   add a device (idempotent)
   DELETE /peer    {"publicKey"} -> {"ok": true}  remove a device
 Every request needs the header x-royal-status-key. The firewall should also allow port 8081 only
@@ -67,6 +68,28 @@ def next_address(peers):
     raise RuntimeError("address pool exhausted")
 
 
+def cpu_pct():
+    # 1-minute load average against the number of CPUs.
+    return round(min(100.0, 100.0 * os.getloadavg()[0] / (os.cpu_count() or 1)), 1)
+
+
+def iface_bytes(name):
+    try:
+        with open(f"/sys/class/net/{IFACE}/statistics/{name}") as f:
+            return int(f.read())
+    except (OSError, ValueError):
+        return None
+
+
+def usage():
+    totals = {}
+    for line in wg("show", IFACE, "transfer").splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            totals[parts[0]] = int(parts[1]) + int(parts[2])
+    return {"peers": totals}
+
+
 def status(peers):
     mem = {}
     with open("/proc/meminfo") as f:
@@ -80,7 +103,11 @@ def status(peers):
         parts = line.split()
         if len(parts) == 2 and parts[1] != "0" and now - int(parts[1]) < 180:
             active += 1
-    return {"memUsedPct": used_pct, "wgActivePeers": active, "peers": len(peers)}
+    return {
+        "memUsedPct": used_pct, "cpuPct": cpu_pct(), "wgActivePeers": active, "peers": len(peers),
+        "rxBytes": iface_bytes("rx_bytes"), "txBytes": iface_bytes("tx_bytes"),
+        "publicKey": wg("show", IFACE, "public-key").strip(),
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -113,6 +140,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.authorized():
             return self.reply(401, {"error": "unauthorized"})
+        if self.path == "/usage":
+            with lock:
+                return self.reply(200, usage())
         if self.path != "/status":
             return self.reply(404, {"error": "not found"})
         with lock:

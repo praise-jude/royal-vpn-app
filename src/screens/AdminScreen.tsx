@@ -1,14 +1,16 @@
 // Admin (ADMIN_EMAILS only): sales numbers, and voucher codes to sell yourself or through agents.
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator, Share, StyleSheet } from 'react-native';
+import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator, StyleSheet } from 'react-native';
 import { FontAwesome6 } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { colors, font, radii } from '../theme';
 import { api } from '../lib/api';
 import { useAuthStore } from '../store/useAuthStore';
+import { canPrint, confirmAction, copyCodes, printCodes } from '../lib/codes';
 
 type Stats = { users: number; newThisWeek: number; paying: number; onTrial: number; revenue30dNaira: number; vouchersUsed30d: number; referralsPaid: number };
-type Batch = { batch: string; planName: string; days: number; agent: string | null; createdAt: string; total: number; used: number };
+type Batch = { batch: string; planName: string; days: number; agent: string | null; createdAt: string; total: number; used: number; cancelled: number };
+type Agent = { agent: string | null; total: number; used: number; cancelled: number; unused: number };
 type Made = { batch: string; planName: string; days: number; agent: string | null; codes: string[] };
 
 const PLANS = [
@@ -24,6 +26,8 @@ export default function AdminScreen() {
   const signOut = useAuthStore((s) => s.signOut);
   const [stats, setStats] = useState<Stats | null>(null);
   const [batches, setBatches] = useState<Batch[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [note, setNote] = useState<string | null>(null);
   const [planId, setPlanId] = useState('pro');
   const [days, setDays] = useState('30');
   const [count, setCount] = useState('10');
@@ -35,11 +39,9 @@ export default function AdminScreen() {
   const load = useCallback(() => {
     api<Stats>('/admin/stats').then(setStats).catch((e) => setMsg(e.message));
     api<{ batches: Batch[] }>('/admin/vouchers').then((r) => setBatches(r.batches)).catch(() => {});
+    api<{ agents: Agent[] }>('/admin/agents').then((r) => setAgents(r.agents)).catch(() => {});
   }, []);
   useEffect(load, [load]);
-
-  const shareCodes = (title: string, codes: string[]) =>
-    Share.share({ message: `${title}\n\n${codes.join('\n')}\n\nTo use: open Royal-VPN → Settings → Use a voucher code. Download: https://royal-vpn.royalmancloud.com` }).catch(() => {});
 
   async function create() {
     setBusy(true);
@@ -55,13 +57,27 @@ export default function AdminScreen() {
     }
   }
 
-  async function openBatch(b: Batch) {
+  const titleOf = (b: { planName: string; days: number; agent: string | null }) => `${b.planName} · ${b.days} days${b.agent ? ` · ${b.agent}` : ''}`;
+  const print = (title: string, codes: string[]) => { if (!printCodes(title, codes)) setNote('Allow pop-ups for this page to print.'); };
+  const copy = (title: string, codes: string[]) => void copyCodes(`Royal-VPN ${title}`, codes).then((m) => setNote(m || null));
+
+  // The unused, uncancelled codes of a batch, handed to copy or print.
+  async function withUnused(b: Batch, use: (title: string, codes: string[]) => void) {
     try {
-      const r = await api<{ codes: { code: string; usedAt: string | null }[] }>(`/admin/vouchers/${encodeURIComponent(b.batch)}`);
-      const unused = r.codes.filter((c) => !c.usedAt).map((c) => c.code);
-      if (!unused.length) return setMsg('All codes in that batch have been used.');
-      shareCodes(`Royal-VPN ${b.planName} · ${b.days} days${b.agent ? ` · ${b.agent}` : ''} (${unused.length} unused)`, unused);
-    } catch (e: any) { setMsg(e?.message || 'Could not load the batch.'); }
+      const r = await api<{ codes: { code: string; usedAt: string | null; cancelledAt: string | null }[] }>(`/admin/vouchers/${encodeURIComponent(b.batch)}`);
+      const unused = r.codes.filter((c) => !c.usedAt && !c.cancelledAt).map((c) => c.code);
+      if (!unused.length) return setNote('That batch has no unused codes.');
+      use(titleOf(b), unused);
+    } catch (e: any) { setNote(e?.message || 'Could not load the batch.'); }
+  }
+
+  function cancel(b: Batch) {
+    const left = b.total - b.used - b.cancelled;
+    confirmAction(`Cancel the ${left} unused code${left === 1 ? '' : 's'} in "${titleOf(b)}"? They will stop working. This cannot be undone.`, 'Cancel codes', () => {
+      api<{ cancelled: number }>(`/admin/vouchers/${encodeURIComponent(b.batch)}/cancel`, { method: 'POST', body: {} })
+        .then((r) => { setNote(`${r.cancelled} code${r.cancelled === 1 ? '' : 's'} cancelled.`); setMade((m) => (m?.batch === b.batch ? null : m)); load(); })
+        .catch((e) => setNote(e.message));
+    });
   }
 
   return (
@@ -77,6 +93,13 @@ export default function AdminScreen() {
         </Pressable>
       )}
       <Text style={styles.title}>Sales</Text>
+      <View style={[styles.chips, { marginBottom: 12 }]}>
+        {([['Customers', 'Customers'], ['Payments', 'Payments'], ['Servers', 'ServerControl']] as const).map(([label, screen]) => (
+          <Pressable key={screen} style={styles.chip} onPress={() => navigation.navigate(screen)}>
+            <Text style={styles.chipText}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
 
       {stats ? (
         <View style={styles.grid}>
@@ -115,22 +138,47 @@ export default function AdminScreen() {
           <Text style={styles.h3}>{made.codes.length} × {made.planName} · {made.days} days{made.agent ? ` · ${made.agent}` : ''}</Text>
           {made.codes.slice(0, 8).map((c) => <Text key={c} style={styles.code} selectable>{c}</Text>)}
           {made.codes.length > 8 && <Text style={styles.small}>…and {made.codes.length - 8} more</Text>}
-          <Pressable style={styles.btn} onPress={() => shareCodes(`Royal-VPN ${made.planName} · ${made.days} days${made.agent ? ` · ${made.agent}` : ''}`, made.codes)}>
-            <Text style={styles.btnText}>Share / copy all codes</Text>
-          </Pressable>
+          <View style={styles.chips}>
+            <Pressable style={[styles.chip, styles.chipOn]} onPress={() => copy(titleOf(made), made.codes)}>
+              <Text style={[styles.chipText, { color: '#000' }]}>Copy all codes</Text>
+            </Pressable>
+            {canPrint && (
+              <Pressable style={styles.chip} onPress={() => print(titleOf(made), made.codes)}>
+                <Text style={styles.chipText}>Print cards</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
       )}
 
       <Text style={styles.h2}>Batches</Text>
       {batches.length === 0 && <Text style={styles.small}>No codes yet.</Text>}
-      {batches.map((b) => (
-        <Pressable key={b.batch} style={styles.row} onPress={() => openBatch(b)}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.rowTitle}>{b.planName} · {b.days} days{b.agent ? ` · ${b.agent}` : ''}</Text>
-            <Text style={styles.small}>{new Date(b.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · {b.used} of {b.total} used</Text>
+      {note && <Text style={styles.msg}>{note}</Text>}
+      {batches.map((b) => {
+        const left = b.total - b.used - b.cancelled;
+        return (
+          <View key={b.batch} style={styles.card}>
+            <Text style={styles.rowTitle}>{titleOf(b)}</Text>
+            <Text style={styles.small}>
+              {new Date(b.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · {b.used} of {b.total} used{b.cancelled ? ` · ${b.cancelled} cancelled` : ''}
+            </Text>
+            {left > 0 && (
+              <View style={styles.chips}>
+                <Pressable style={styles.chip} onPress={() => void withUnused(b, copy)}><Text style={styles.chipText}>Copy</Text></Pressable>
+                {canPrint && <Pressable style={styles.chip} onPress={() => void withUnused(b, print)}><Text style={styles.chipText}>Print</Text></Pressable>}
+                <Pressable style={styles.chip} onPress={() => cancel(b)}><Text style={[styles.chipText, { color: '#FCA5A5' }]}>Cancel unused</Text></Pressable>
+              </View>
+            )}
           </View>
-          <FontAwesome6 name="share-nodes" size={14} color={colors.orange} />
-        </Pressable>
+        );
+      })}
+
+      {agents.some((a) => a.agent) && <Text style={styles.h2}>Sales by agent</Text>}
+      {agents.some((a) => a.agent) && agents.map((a) => (
+        <View key={a.agent ?? ''} style={styles.card}>
+          <Text style={styles.rowTitle}>{a.agent ?? 'No agent named'}</Text>
+          <Text style={styles.small}>{a.total} codes · {a.used} used · {a.unused} unused{a.cancelled ? ` · ${a.cancelled} cancelled` : ''}</Text>
+        </View>
       ))}
     </ScrollView>
   );
@@ -160,6 +208,5 @@ const styles = StyleSheet.create({
   btnText: { fontFamily: font.bold, fontSize: 14, color: '#000' },
   code: { fontFamily: font.semiBold, fontSize: 15, color: colors.orange, letterSpacing: 1 },
   small: { fontFamily: font.regular, fontSize: 12, color: colors.textMuted },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.surfaceMuted, borderRadius: radii.lg, padding: 14, marginBottom: 8 },
   rowTitle: { fontFamily: font.semiBold, fontSize: 14, color: colors.textPrimary },
 });

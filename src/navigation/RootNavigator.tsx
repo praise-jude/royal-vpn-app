@@ -23,11 +23,15 @@ import { readReturnedPayment, verifyPayment } from '../lib/payments';
 import { startSessionMonitor } from '../store/sessionMonitor';
 import ActivityScreen from '../screens/ActivityScreen';
 import ServerControlScreen from '../screens/ServerControlScreen';
+import CustomersScreen from '../screens/CustomersScreen';
+import PaymentsScreen from '../screens/PaymentsScreen';
 
-// vpn.royalmancloud.com/control is for admins only: it shows the Sales screen and nothing else.
+// vpn.royalmancloud.com/control is for admins only: it shows the admin screens and nothing else.
 // Everyone else belongs on the website.
 const CONTROL = Platform.OS === 'web' && typeof window !== 'undefined' && window.location.pathname === '/control';
 const WEBSITE = 'https://royal-vpn.royalmancloud.com';
+
+const CONTROL_PAGE = { backgroundColor: colors.bg, paddingTop: 24, width: '100%', maxWidth: 760, alignSelf: 'center' } as const;
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -104,7 +108,12 @@ export default function RootNavigator() {
       <NavigationContainer theme={navTheme}>
         <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
           {status === 'signedIn' && CONTROL ? (
-            <Stack.Screen name="Admin" component={AdminScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 24, width: '100%', maxWidth: 760, alignSelf: 'center' } }} />
+            <>
+              <Stack.Screen name="Admin" component={AdminScreen} options={{ contentStyle: CONTROL_PAGE }} />
+              <Stack.Screen name="Customers" component={CustomersScreen} options={{ contentStyle: CONTROL_PAGE }} />
+              <Stack.Screen name="Payments" component={PaymentsScreen} options={{ contentStyle: CONTROL_PAGE }} />
+              <Stack.Screen name="ServerControl" component={ServerControlScreen} options={{ contentStyle: CONTROL_PAGE }} />
+            </>
           ) : status === 'signedIn' ? (
             <>
               <Stack.Screen name="Tabs" component={Tabs} />
@@ -112,6 +121,8 @@ export default function RootNavigator() {
               <Stack.Screen name="SplitTunnel" component={SplitTunnelScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
               <Stack.Screen name="Invite" component={InviteScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
               <Stack.Screen name="Admin" component={AdminScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
+              <Stack.Screen name="Customers" component={CustomersScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
+              <Stack.Screen name="Payments" component={PaymentsScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
               <Stack.Screen name="Activity" component={ActivityScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
               <Stack.Screen name="ServerControl" component={ServerControlScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />
               <Stack.Screen name="Numbers" component={NumbersScreen} options={{ contentStyle: { backgroundColor: colors.bg, paddingTop: 58 } }} />

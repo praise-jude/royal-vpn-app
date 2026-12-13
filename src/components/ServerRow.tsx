@@ -72,7 +72,7 @@ export default function ServerRow({
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 12, borderRadius: radii.lg, marginBottom: 8, borderWidth: 1 },
-  flag: { fontSize: 22 },
+  flag: { fontSize: 22, color: colors.textPrimary },
   loadDot: { width: 8, height: 8, borderRadius: 9999 },
   cityRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   city: { fontFamily: font.semiBold, fontSize: 15, color: colors.textPrimary },

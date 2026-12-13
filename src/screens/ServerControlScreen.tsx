@@ -97,7 +97,7 @@ export default function ServerControlScreen() {
           <Text style={styles.small}>Copy the exit-server folder to it, run this there, then open the server below and press Test. The command contains a secret and is shown only once.</Text>
           <Text style={styles.code} selectable>{command}</Text>
           <View style={styles.chips}>
-            <Chip label="Share / copy" onPress={() => { Share.share({ message: command }).catch(() => {}); }} />
+            <Chip label="Copy command" onPress={() => { (Platform.OS === 'web' ? navigator.clipboard.writeText(command).then(() => setMsg('Command copied.')) : Share.share({ message: command })).catch(() => {}); }} />
             <Chip label="Done" onPress={() => setCommand(null)} />
           </View>
         </View>
@@ -106,7 +106,7 @@ export default function ServerControlScreen() {
       {fleet?.servers.map((s) => (
         <View key={s.id} style={styles.card}>
           <Pressable style={styles.srvRow} onPress={() => setOpen(open === s.id ? null : s.id)}>
-            <Text style={{ fontSize: 20 }}>{s.flag}</Text>
+            <Text style={{ fontSize: 20, color: colors.textPrimary }}>{s.flag}</Text>
             <View style={{ flex: 1 }}>
               <Text style={styles.cardTitle}>{s.city}, {s.country} · {s.tier.toUpperCase()}</Text>
               <Text style={styles.small}>

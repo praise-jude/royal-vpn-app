@@ -62,6 +62,15 @@ const SCHEMA = `
     redeemed_at TIMESTAMPTZ
   );
   CREATE INDEX IF NOT EXISTS vouchers_batch ON vouchers (batch);
+  ALTER TABLE vouchers ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
+  -- What admins did by hand (days given, codes cancelled), so money can be traced.
+  CREATE TABLE IF NOT EXISTS admin_actions (
+    id SERIAL PRIMARY KEY,
+    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    admin TEXT NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS webhook_events (
     event_id TEXT PRIMARY KEY,
     received_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -487,10 +496,11 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
     const code = cleanCode(req.body?.code);
     if (code.length < 8) return res.status(400).json({ error: 'Enter the voucher code exactly as written.' });
     const { rows } = await db.query(
-      'UPDATE vouchers SET redeemed_by = $1, redeemed_at = now() WHERE code = $2 AND redeemed_at IS NULL RETURNING plan_id, days', [req.user.id, code]);
+      'UPDATE vouchers SET redeemed_by = $1, redeemed_at = now() WHERE code = $2 AND redeemed_at IS NULL AND cancelled_at IS NULL RETURNING plan_id, days', [req.user.id, code]);
     if (!rows[0]) {
-      const used = await db.query('SELECT 1 FROM vouchers WHERE code = $1', [code]);
-      return res.status(400).json({ error: used.rows[0] ? 'This voucher has already been used.' : 'That voucher code is not valid.' });
+      const { rows: [v] } = await db.query('SELECT redeemed_at, cancelled_at FROM vouchers WHERE code = $1', [code]);
+      const why = !v ? 'That voucher code is not valid.' : v.redeemed_at ? 'This voucher has already been used.' : 'This voucher has been cancelled. Contact the person who sold it to you.';
+      return res.status(400).json({ error: why });
     }
     await db.query('UPDATE users SET trial_ends_at = NULL WHERE id = $1', [req.user.id]);
     await applyPlan(req.user.id, rows[0].plan_id, rows[0].days);
@@ -523,14 +533,65 @@ function createApi({ db, env = process.env, fetchImpl = fetch, payments, dnsLook
   });
   api.get('/admin/vouchers', requireAuth, requireAdmin, async (_req, res) => {
     const { rows } = await db.query(
-      `SELECT batch, plan_id, days, agent, min(created_at) AS created_at, count(*)::int AS total, count(redeemed_at)::int AS used
+      `SELECT batch, plan_id, days, agent, min(created_at) AS created_at, count(*)::int AS total, count(redeemed_at)::int AS used, count(cancelled_at)::int AS cancelled
        FROM vouchers GROUP BY batch, plan_id, days, agent ORDER BY min(created_at) DESC LIMIT 100`);
-    res.json({ batches: rows.map((b) => ({ batch: b.batch, planName: PLANS[b.plan_id]?.name || b.plan_id, days: b.days, agent: b.agent, createdAt: b.created_at, total: b.total, used: b.used })) });
+    res.json({ batches: rows.map((b) => ({ batch: b.batch, planName: PLANS[b.plan_id]?.name || b.plan_id, days: b.days, agent: b.agent, createdAt: b.created_at, total: b.total, used: b.used, cancelled: b.cancelled })) });
   });
   api.get('/admin/vouchers/:batch', requireAuth, requireAdmin, async (req, res) => {
     const { rows } = await db.query(
-      'SELECT v.code, v.redeemed_at, u.email FROM vouchers v LEFT JOIN users u ON u.id = v.redeemed_by WHERE v.batch = $1 ORDER BY v.code', [String(req.params.batch)]);
-    res.json({ codes: rows.map((r) => ({ code: fmtVoucher(r.code), usedAt: r.redeemed_at, usedBy: r.email || null })) });
+      'SELECT v.code, v.redeemed_at, v.cancelled_at, u.email FROM vouchers v LEFT JOIN users u ON u.id = v.redeemed_by WHERE v.batch = $1 ORDER BY v.code', [String(req.params.batch)]);
+    res.json({ codes: rows.map((r) => ({ code: fmtVoucher(r.code), usedAt: r.redeemed_at, usedBy: r.email || null, cancelledAt: r.cancelled_at })) });
+  });
+  const record = (req, action, detail) => db.query('INSERT INTO admin_actions (admin, action, detail) VALUES ($1,$2,$3)', [req.user.email, action, detail]);
+
+  // Switches off a batch's unused codes. Codes already redeemed keep working.
+  api.post('/admin/vouchers/:batch/cancel', requireAuth, requireAdmin, async (req, res) => {
+    const batch = String(req.params.batch);
+    const { rows } = await db.query('UPDATE vouchers SET cancelled_at = now() WHERE batch = $1 AND redeemed_at IS NULL AND cancelled_at IS NULL RETURNING code', [batch]);
+    if (!rows.length) return res.status(400).json({ error: 'That batch has no unused codes to cancel.' });
+    await record(req, 'cancel_vouchers', `${batch}: ${rows.length} codes`);
+    res.json({ ok: true, cancelled: rows.length });
+  });
+
+  api.get('/admin/agents', requireAuth, requireAdmin, async (_req, res) => {
+    const { rows } = await db.query(
+      `SELECT coalesce(agent, '') AS agent, count(*)::int AS total, count(redeemed_at)::int AS used, count(cancelled_at)::int AS cancelled
+       FROM vouchers GROUP BY coalesce(agent, '') ORDER BY count(redeemed_at) DESC, count(*) DESC LIMIT 100`);
+    res.json({ agents: rows.map((a) => ({ ...a, agent: a.agent || null, unused: a.total - a.used - a.cancelled })) });
+  });
+
+  // ---------- admin: customers and payments ----------
+  api.get('/admin/customers', requireAuth, requireAdmin, async (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase().slice(0, 100);
+    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    const { rows } = await db.query(
+      `SELECT ${USER_COLS.split(', ').map((c) => `u.${c}`).join(', ')}, u.created_at,
+         (SELECT count(*)::int FROM devices d WHERE d.user_id = u.id AND d.revoked_at IS NULL) AS devices
+       FROM users u WHERE u.email LIKE $1 ORDER BY u.created_at DESC LIMIT 30`, [like]);
+    res.json({ customers: rows.map((u) => ({ id: u.id, joinedAt: u.created_at, devices: u.devices, ...publicUser(u) })) });
+  });
+
+  // Gives days on a plan, e.g. to someone who paid but wasn't upgraded. The same plan is extended; another starts now.
+  api.post('/admin/customers/:id/days', requireAuth, requireAdmin, async (req, res) => {
+    const plan = PLANS[req.body?.planId];
+    const days = Number(req.body?.days);
+    if (!plan || plan.id === 'free') return res.status(400).json({ error: 'Choose a paid plan.' });
+    if (!Number.isInteger(days) || days < 1 || days > 366) return res.status(400).json({ error: 'Days must be 1–366.' });
+    const { rows: [u] } = await db.query(`SELECT ${USER_COLS} FROM users WHERE id = $1`, [Number(req.params.id) || 0]);
+    if (!u) return res.status(404).json({ error: 'Customer not found.' });
+    if (grandfathered.has(u.email.toLowerCase())) return res.status(400).json({ error: 'This account already has lifetime VIP.' });
+    await db.query('UPDATE users SET trial_ends_at = NULL WHERE id = $1', [u.id]);
+    await applyPlan(u.id, plan.id, days);
+    await record(req, 'add_days', `${u.email}: ${days} days of ${plan.name}`);
+    const { rows: [after] } = await db.query(`SELECT ${USER_COLS} FROM users WHERE id = $1`, [u.id]);
+    res.json({ ok: true, customer: { id: after.id, ...publicUser(after) } });
+  });
+
+  api.get('/admin/payments', requireAuth, requireAdmin, async (_req, res) => {
+    const { rows } = await db.query(
+      `SELECT p.reference, p.plan_id, p.amount_kobo, p.status, p.created_at, p.paid_at, u.email
+       FROM payments p JOIN users u ON u.id = p.user_id ORDER BY p.created_at DESC LIMIT 100`);
+    res.json({ payments: rows.map((p) => ({ reference: p.reference, email: p.email, planName: PLANS[p.plan_id]?.name || p.plan_id, amountNaira: p.amount_kobo / 100, status: p.status, createdAt: p.created_at, paidAt: p.paid_at })) });
   });
   api.get('/admin/stats', requireAuth, requireAdmin, async (_req, res) => {
     const { rows: [s] } = await db.query(`SELECT

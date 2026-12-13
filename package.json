@@ -41,7 +41,7 @@
     "build": "npm run build:web",
     "serve": "node server.js",
     "test:app": "node --test src/lib/smart.test.mjs",
-    "test:api": "node --test server/api.test.js server/fleet.test.js",
+    "test:api": "node --test server/api.test.js server/fleet.test.js server/admin.test.js",
     "dev:server": "node scripts/dev-server.js"
   },
   "private": true

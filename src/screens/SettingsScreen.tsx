@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator, Linking, StyleSheet } from 'react-native';
+import { View, Text, Pressable, ScrollView, TextInput, ActivityIndicator, Linking, Platform, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { FontAwesome6 } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -60,6 +60,7 @@ export default function SettingsScreen() {
 
       <View style={styles.list}>
         <SettingsRow icon="chart-column" label="Usage & history" onPress={() => navigation.navigate('Activity')} />
+        {Platform.OS === 'android' && <SettingsRow icon="phone-slash" label="Call blocker" detail="Stop unwanted calls" onPress={() => navigation.navigate('CallBlocker')} />}
         <SettingsRow icon="gift" label="Invite friends" detail="Free days for you both" onPress={() => navigation.navigate('Invite')} />
         <SettingsRow icon="phone" label="US & Canada number" detail="Texts + calls · from ₦5,000" onPress={() => navigation.navigate('Numbers')} />
         {!user.lifetime && <SettingsRow icon="ticket" label="Use a voucher code" onPress={() => navigation.navigate('Plans')} />}
@@ -78,7 +79,7 @@ export default function SettingsScreen() {
         <Text style={styles.logoutText}>Log Out</Text>
       </Pressable>
 
-      <Text style={styles.version}>Royal-VPN v1.2.0</Text>
+      <Text style={styles.version}>Royal-VPN v1.3.0</Text>
     </ScrollView>
   );
 }

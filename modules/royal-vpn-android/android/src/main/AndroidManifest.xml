@@ -16,6 +16,15 @@
     </queries>
 
     <application>
+        <!-- Call blocker: the system binds to this only after the user picks Royal-VPN to screen calls. -->
+        <service
+            android:name=".RoyalCallScreeningService"
+            android:permission="android.permission.BIND_SCREENING_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
         <service
             android:name="com.wireguard.android.backend.GoBackend$VpnService"
             android:permission="android.permission.BIND_VPN_SERVICE"

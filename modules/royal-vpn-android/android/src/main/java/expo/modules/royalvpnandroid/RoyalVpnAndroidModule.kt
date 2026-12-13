@@ -1,6 +1,7 @@
 package expo.modules.royalvpnandroid
 
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,6 +22,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 private const val VPN_PERMISSION_REQUEST_CODE = 24601
+private const val CALL_ROLE_REQUEST_CODE = 24602
 private const val PREFS_NAME = "royal_vpn_wg"
 private const val PREF_PRIVATE_KEY = "private_key"
 private const val PREF_KILL_SWITCH = "kill_switch"
@@ -28,6 +30,14 @@ private const val EVENT_STATE = "onTunnelState"
 
 class RoyalVpnAndroidModule : Module() {
   private var pendingPermissionPromise: Promise? = null
+  private var pendingRolePromise: Promise? = null
+
+  // Null below Android 10, which has no way for an app like ours to screen calls.
+  private fun roleManager(ctx: Context): RoleManager? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ctx.getSystemService(RoleManager::class.java) else null
+
+  private fun screensCalls(ctx: Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && roleManager(ctx)?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
   private var backend: GoBackend? = null
 
   // True while we are bringing the tunnel down on purpose, so a DOWN we caused never trips the Kill Switch.
@@ -218,7 +228,40 @@ class RoyalVpnAndroidModule : Module() {
       }
     }
 
+    AsyncFunction("getCallBlockerAsync") { promise: Promise ->
+      val ctx = context ?: return@AsyncFunction promise.reject("NO_CONTEXT", "No React context available", null)
+      val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && roleManager(ctx)?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true
+      promise.resolve(CallBlocker.rules(ctx) + mapOf("supported" to supported, "active" to screensCalls(ctx), "log" to CallBlocker.log(ctx)))
+    }
+
+    AsyncFunction("setCallBlockerAsync") { blockHidden: Boolean, blockUnknown: Boolean, numbers: List<String>, promise: Promise ->
+      val ctx = context ?: return@AsyncFunction promise.reject("NO_CONTEXT", "No React context available", null)
+      CallBlocker.save(ctx, blockHidden, blockUnknown, numbers)
+      promise.resolve(true)
+    }
+
+    AsyncFunction("clearCallLogAsync") { promise: Promise ->
+      context?.let { CallBlocker.clearLog(it) }
+      promise.resolve(true)
+    }
+
+    // Android's own "use this app to screen calls?" question.
+    AsyncFunction("requestCallScreeningAsync") { promise: Promise ->
+      val ctx = context ?: return@AsyncFunction promise.resolve(false)
+      if (screensCalls(ctx)) return@AsyncFunction promise.resolve(true)
+      val activity = appContext.currentActivity
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || activity == null) return@AsyncFunction promise.resolve(false)
+      val manager = roleManager(ctx) ?: return@AsyncFunction promise.resolve(false)
+      pendingRolePromise?.resolve(false)
+      pendingRolePromise = promise
+      activity.startActivityForResult(manager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING), CALL_ROLE_REQUEST_CODE)
+    }
+
     OnActivityResult { _, payload ->
+      if (payload.requestCode == CALL_ROLE_REQUEST_CODE) {
+        pendingRolePromise?.resolve(payload.resultCode == Activity.RESULT_OK)
+        pendingRolePromise = null
+      }
       if (payload.requestCode == VPN_PERMISSION_REQUEST_CODE) {
         pendingPermissionPromise?.resolve(payload.resultCode == Activity.RESULT_OK)
         pendingPermissionPromise = null
